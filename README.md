@@ -1,27 +1,24 @@
 # 📦 NCM Fiscal Pro
 
 > **Documentação Oficial da API & SDK de Classificação Fiscal, Árvore Mercosul e Tributação (Camex / Receita Federal).**  
-> 🔒 **Atenção:** Este repositório destina-se exclusivamente à visualização de documentação técnica e integração do cliente SDK. O serviço de API em nuvem é operado através do nosso **Site de APIs (em breve)**. O acesso aos endpoints na borda requer obrigatoriamente uma **Chave de API (`x-api-key`)** ativa.
+> Leitura pública no Cloudflare Workers **sem chave obrigatória**, com proteção antiabuso (limite por IP, cache e `405` em escrita indevida). Sem rota ponte.
 
-[![Status](https://img.shields.io/badge/Status-Cloudflare%20Edge%20API-success.svg)](#)
-[![CI/CD Tests](https://github.com/clepta2/ncmfiscal-pro/actions/workflows/test.yml/badge.svg)](https://github.com/clepta2/ncmfiscal-pro/actions)
-[![Padrão](https://img.shields.io/badge/Padrão-Receita%20Federal%20%7C%20Camex%20Mercosul-blue.svg)](#)
-[![Autenticação](https://img.shields.io/badge/Autenticação-x--api--key%20Obrigatória-orange.svg)](#)
-[![Acervo](https://img.shields.io/badge/Acervo-15.042%20NCMs%20Oficiais-10b981.svg)](#)
-[![License: Proprietary](https://img.shields.io/badge/License-Proprietária%20%2F%20Portal%20de%20APIs-red.svg)](LICENSE)
+[![CI](https://github.com/clepta2/ncmfiscal-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/clepta2/ncmfiscal-pro/actions/workflows/ci.yml)
+[![JavaScript](https://img.shields.io/badge/JavaScript-ES%20Modules-yellow.svg)](#)
+[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-orange.svg)](#)
+[![License: Proprietary](https://img.shields.io/badge/License-Propriet%C3%A1ria-red.svg)](LICENSE)
+[![Version](https://img.shields.io/badge/Version-1.0.0-informational.svg)](package.json)
 
 ---
 
-## 🔒 Acesso à API e Chaves
+## 🛡️ Acesso e antiabuso
 
-Para consumir esta API nos seus sistemas, ERPs, frentes de caixa (PDV) e plataformas de e-commerce, cadastre-se no nosso **Site de APIs** para obter sua chave de acesso (`x-api-key`).
-
-Todas as requisições aos endpoints em nuvem devem incluir a chave no cabeçalho:
 ```http
 GET /api/ncm/8517.13.00 HTTP/1.1
 Host: ncmfiscal-pro-api.diffstore264.workers.dev
-x-api-key: SUA_CHAVE_DO_PORTAL
 ```
+
+Sem chave obrigatória na leitura. Limite antiabuso por IP, cache de borda, chave falsa não eleva limite e `PUT`/`DELETE` respondem `405`.
 
 ---
 
@@ -40,7 +37,7 @@ npm install ncmfiscal-pro
 ```javascript
 import { NcmFiscalPro } from 'ncmfiscal-pro';
 
-// 1. Consulta Completa de NCM (Smartphones: 8517.13.00) — 0ms em RAM
+// 1. Consulta Completa de NCM (Smartphones: 8517.13.00)
 const resSmart = NcmFiscalPro.consultar('8517.13.00');
 
 console.log(resSmart.valido);                     // true
@@ -74,28 +71,24 @@ console.log(resAgrupador.orientacaoFiscal.aviso); // "ATENÇÃO: A SEFAZ rejeita
 
 ---
 
-## 🌐 Endpoint Anycast Edge (Requer x-api-key)
+## 🌐 Endpoint Cloudflare Workers (sem chave)
 
 * **Endpoint Cloudflare:** `GET https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/:codigo`
 * **Cluster:** Cloudflare Anycast (`diffstore264.workers.dev`)
-* **Autenticação:** Header `x-api-key` ou `Authorization: Bearer SUA_CHAVE`
-* **Latência:** `<2ms`
+* **Acesso:** leitura pública sem chave, antiabuso por IP/cache
 
 ### Exemplos via cURL:
 ```bash
 # Consulta direta por código NCM
 curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/8517.13.00" \
-  -H "x-api-key: SUA_CHAVE_DO_PORTAL"
 ```
 ```bash
 # Busca de produtos por texto livre
 curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/busca?q=smartphone&limit=5" \
-  -H "x-api-key: SUA_CHAVE_DO_PORTAL"
 ```
 ```bash
 # Estimativa de tributos para Cupom Fiscal (Lei 12.741)
 curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/tributos?ncm=8517.13.00&valor=1000" \
-  -H "x-api-key: SUA_CHAVE_DO_PORTAL"
 ```
 
 ### Exemplo de Resposta JSON Completa:
