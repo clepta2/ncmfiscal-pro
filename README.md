@@ -1,27 +1,25 @@
 # 📦 NCM Fiscal Pro
 
-> **Documentação Oficial da API & SDK de Classificação Fiscal, Árvore Mercosul e Tributação (Camex / Receita Federal).**  
-> 🔒 **Atenção:** Este repositório destina-se exclusivamente à visualização de documentação técnica e integração do cliente SDK. O serviço de API em nuvem é operado através do nosso **Site de APIs (em breve)**. O acesso aos endpoints na borda requer obrigatoriamente uma **Chave de API (`x-api-key`)** ativa.
+> **API e SDK de Classificação Fiscal, Árvore Mercosul e Tributação (Camex / Receita Federal), hospedados na Cloudflare.**  
+> A consulta básica **não exige chave de API**. Uma chave (`x-api-key`), quando emitida, é opcional e serve para limites maiores, conforme o plano aplicável.
 
 [![Status](https://img.shields.io/badge/Status-Cloudflare%20Edge%20API-success.svg)](#)
 [![CI/CD Tests](https://github.com/clepta2/ncmfiscal-pro/actions/workflows/test.yml/badge.svg)](https://github.com/clepta2/ncmfiscal-pro/actions)
 [![Padrão](https://img.shields.io/badge/Padrão-Receita%20Federal%20%7C%20Camex%20Mercosul-blue.svg)](#)
-[![Autenticação](https://img.shields.io/badge/Autenticação-x--api--key%20Obrigatória-orange.svg)](#)
+[![Autenticação](https://img.shields.io/badge/Autenticação-Sem%20chave%20obrigatória-green.svg)](#)
 [![Acervo](https://img.shields.io/badge/Acervo-15.042%20NCMs%20Oficiais-10b981.svg)](#)
-[![License: Proprietary](https://img.shields.io/badge/License-Proprietária%20%2F%20Portal%20de%20APIs-red.svg)](LICENSE)
+[![License: Proprietary](https://img.shields.io/badge/License-Proprietária-red.svg)](LICENSE)
 
 ---
 
-## 🔒 Acesso à API e Chaves
+## O que é
 
-Para consumir esta API nos seus sistemas, ERPs, frentes de caixa (PDV) e plataformas de e-commerce, cadastre-se no nosso **Site de APIs** para obter sua chave de acesso (`x-api-key`).
+O **NCM Fiscal Pro** ajuda ERPs, PDVs e e-commerces a consultar e validar códigos NCM, navegar pela hierarquia do Mercosul (seção, capítulo, posição, subposição e subitem), estimar tributos aproximados (Lei 12.741/IBPT) e evitar a Rejeição 778 da SEFAZ ao emitir NF-e/NFC-e.
 
-Todas as requisições aos endpoints em nuvem devem incluir a chave no cabeçalho:
-```http
-GET /api/ncm/8517.13.00 HTTP/1.1
-Host: ncmfiscal-pro-api.diffstore264.workers.dev
-x-api-key: SUA_CHAVE_DO_PORTAL
-```
+- **Linguagem:** JavaScript (ESM), com tipos TypeScript em `types/`; o SDK roda em Node.js, Bun, Deno e navegador.
+- **Infraestrutura:** somente Cloudflare (Workers na borda).
+- **Chave de API:** não é obrigatória para a consulta básica. Se você tiver uma chave, envie-a no cabeçalho `x-api-key` para os limites do seu plano; chave inválida não eleva limites.
+- **Estado atual:** melhorias antiabuso (limite por IP, cache de borda e tratamento de chave inválida) estão em revisão no [PR #1](https://github.com/clepta2/ncmfiscal-pro/pull/1), ainda não incorporadas à branch principal.
 
 ---
 
@@ -74,28 +72,25 @@ console.log(resAgrupador.orientacaoFiscal.aviso); // "ATENÇÃO: A SEFAZ rejeita
 
 ---
 
-## 🌐 Endpoint Anycast Edge (Requer x-api-key)
+## 🌐 Endpoint na Cloudflare (sem chave obrigatória)
 
 * **Endpoint Cloudflare:** `GET https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/:codigo`
 * **Cluster:** Cloudflare Anycast (`diffstore264.workers.dev`)
-* **Autenticação:** Header `x-api-key` ou `Authorization: Bearer SUA_CHAVE`
+* **Autenticação:** nenhuma para a consulta básica; opcionalmente, header `x-api-key: <sua-chave>` para limites maiores
 * **Latência:** `<2ms`
 
 ### Exemplos via cURL:
 ```bash
 # Consulta direta por código NCM
-curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/8517.13.00" \
-  -H "x-api-key: SUA_CHAVE_DO_PORTAL"
+curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/8517.13.00"
 ```
 ```bash
 # Busca de produtos por texto livre
-curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/busca?q=smartphone&limit=5" \
-  -H "x-api-key: SUA_CHAVE_DO_PORTAL"
+curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/busca?q=smartphone&limit=5"
 ```
 ```bash
 # Estimativa de tributos para Cupom Fiscal (Lei 12.741)
-curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/tributos?ncm=8517.13.00&valor=1000" \
-  -H "x-api-key: SUA_CHAVE_DO_PORTAL"
+curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/tributos?ncm=8517.13.00&valor=1000"
 ```
 
 ### Exemplo de Resposta JSON Completa:
