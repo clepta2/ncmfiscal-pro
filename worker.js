@@ -15,30 +15,127 @@ const CORS_HEADERS = {
   'Access-Control-Max-Age': '86400'
 };
 
+// Antiabuso (2026-12-15): uso público SEM chave obrigatória; chave só eleva
+// limite se for exatamente um secret do Worker (env.API_KEY / env.PRO_KEY).
+// Prefixo conhecido (ncm_live_ etc.) sozinho NÃO vale nada — antes qualquer
+// chave falsa com prefixo ganhava 300 req/min e lote de 200.
+const LIMITE_PUBLICO = 60;      // tokens/min por IP (por isolate; ver README)
+const LIMITE_COMERCIAL = 300;   // idem, só com chave real de secret
+const MAX_CORPO_BYTES = 16384;  // teto do JSON de POST (lote de 200 cabe folgado)
+const MAX_Q = 80;               // teto do termo de busca
+const MAX_VALOR = 1e9;          // teto do valor em /tributos
+
 const ipBuckets = new Map();
 
-function checkRateLimit(ip, limit = 60, windowMs = 60000) {
+function checkRateLimit(ip, limit = LIMITE_PUBLICO, windowMs = 60000, custo = 1) {
   const now = Date.now();
   let entry = ipBuckets.get(ip);
   if (!entry || now > entry.resetAt) {
-    entry = { count: 1, resetAt: now + windowMs };
-    ipBuckets.set(ip, entry);
-    if (ipBuckets.size > 10000) {
+    if (!entry && ipBuckets.size >= 10000) {
       for (const [k, v] of ipBuckets) {
         if (now > v.resetAt) ipBuckets.delete(k);
       }
+      // Ainda cheio de IPs ativos: despeja o mais antigo em vez de crescer sem teto.
+      if (ipBuckets.size >= 10000) ipBuckets.delete(ipBuckets.keys().next().value);
     }
-    return { ok: true, remaining: limit - 1, resetAt: entry.resetAt };
+    entry = { count: custo, resetAt: now + windowMs };
+    ipBuckets.set(ip, entry);
+    return { ok: custo <= limit, remaining: Math.max(0, limit - custo), resetAt: entry.resetAt };
   }
-  entry.count++;
+  entry.count += custo;
   if (entry.count > limit) {
     return { ok: false, remaining: 0, resetAt: entry.resetAt };
   }
   return { ok: true, remaining: limit - entry.count, resetAt: entry.resetAt };
 }
 
-export default {
-  async fetch(request, env, ctx) {
+// Comparação em tempo (quase) constante; secret curto/ausente nunca eleva.
+function chaveReal(cleanKey, env) {
+  if (!cleanKey || cleanKey.length < 16 || !env) return false;
+  for (const secret of [env.API_KEY, env.PRO_KEY]) {
+    if (!secret || String(secret).length < 16) continue;
+    const esperado = String(secret);
+    if (esperado.length !== cleanKey.length) continue;
+    let diff = 0;
+    for (let i = 0; i < esperado.length; i++) diff |= esperado.charCodeAt(i) ^ cleanKey.charCodeAt(i);
+    if (diff === 0) return true;
+  }
+  return false;
+}
+
+function clampInt(valor, padrao, min, max) {
+  const n = parseInt(valor, 10);
+  if (!Number.isFinite(n)) return padrao;
+  return Math.min(Math.max(n, min), max);
+}
+
+// Custo por rota: busca varre os 15.042 itens; lote processa até 200 códigos.
+// Cobrar 1 token de tudo deixava o abuso mirar só na rota cara.
+function custoRota(path) {
+  if (path === '/api/ncm/busca' || path === '/api/busca') return 5;
+  if (path === '/api/ncm/validar-lote' || path === '/api/validar-lote' || path === '/api/lote') return 10;
+  if (path === '/api/ncm/capitulos' || path === '/api/capitulos' ||
+      path === '/api/ncm/secoes' || path === '/api/secoes') return 2;
+  return 1;
+}
+
+// Chave de cache canônica: só rota + parâmetros relevantes já normalizados.
+// Parâmetro lixo (?x=aleatorio) NÃO fura o cache nem vira entrada nova.
+function chaveCacheCanonica(url, path, wantsJson) {
+  const digitos = (v) => String(v || '').replace(/\D/g, '');
+  if (path === '/health' || path === '/status') return '/health';
+  if (path === '/' || path === '/demo' || path === '/index.html') return wantsJson ? '/?format=json' : '/';
+  if (path === '/api/ncm/secoes' || path === '/api/secoes') return '/api/ncm/secoes';
+  if (path === '/api/ncm/capitulos' || path === '/api/capitulos') return '/api/ncm/capitulos';
+  if (path === '/api/ncm/busca' || path === '/api/busca') {
+    const q = (url.searchParams.get('q') || url.searchParams.get('query') || url.searchParams.get('termo') || '').trim().toLowerCase();
+    if (!q || q.length > MAX_Q) return null;
+    const limite = clampInt(url.searchParams.get('limit') || url.searchParams.get('limite'), 20, 1, 100);
+    const pagina = clampInt(url.searchParams.get('page') || url.searchParams.get('pagina'), 1, 1, 1000);
+    const fat = (url.searchParams.get('faturavel') === 'true' || url.searchParams.get('apenasFaturaveis') === 'true') ? '1' : '0';
+    return `/api/ncm/busca?q=${encodeURIComponent(q)}&limit=${limite}&page=${pagina}&faturavel=${fat}`;
+  }
+  if (path === '/api/ncm/validar' || path === '/api/validar') {
+    const ncm = digitos(url.searchParams.get('ncm') || url.searchParams.get('codigo') || url.searchParams.get('q'));
+    return ncm && ncm.length <= 8 ? `/api/ncm/validar?ncm=${ncm}` : null;
+  }
+  if (path === '/api/ncm/tributos' || path === '/api/tributos') {
+    const ncm = digitos(url.searchParams.get('ncm') || url.searchParams.get('codigo'));
+    const valor = parseFloat(url.searchParams.get('valor') || '100');
+    if (!ncm || ncm.length > 8 || !(valor > 0) || valor > MAX_VALOR) return null;
+    return `/api/ncm/tributos?ncm=${ncm}&valor=${valor}`;
+  }
+  if (path.startsWith('/api/ncm/') || path === '/api/ncm') {
+    let codigo = '';
+    if (path.startsWith('/api/ncm/')) {
+      try { codigo = decodeURIComponent(path.replace('/api/ncm/', '')); } catch (_) { return null; }
+    } else {
+      codigo = url.searchParams.get('codigo') || url.searchParams.get('ncm') || url.searchParams.get('q') || '';
+    }
+    const limpo = digitos(codigo);
+    return limpo && limpo.length <= 8 ? `/api/ncm/${limpo}` : null;
+  }
+  return null;
+}
+
+// Lê JSON de POST com teto de tamanho ANTES de parsear (corpo gigante = 413).
+async function lerJsonLimitado(request) {
+  const declarado = parseInt(request.headers.get('Content-Length') || '', 10);
+  if (Number.isFinite(declarado) && declarado > MAX_CORPO_BYTES) {
+    const err = new Error('Corpo da requisição acima do limite de ' + MAX_CORPO_BYTES + ' bytes.');
+    err.status = 413;
+    throw err;
+  }
+  const texto = await request.text();
+  if (texto.length > MAX_CORPO_BYTES) {
+    const err = new Error('Corpo da requisição acima do limite de ' + MAX_CORPO_BYTES + ' bytes.');
+    err.status = 413;
+    throw err;
+  }
+  return JSON.parse(texto);
+}
+
+async function handleRequest(request, env, ctx, meta) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/$/, '') || '/';
     const wantsJson = url.searchParams.get('format') === 'json' ||
@@ -60,24 +157,54 @@ export default {
       });
     }
 
-    // 3. Autenticação e Rate Limit
-    const clientIp = request.headers.get('CF-Connecting-IP') || request.headers.get('x-real-ip') || '127.0.0.1';
+    // 3. Autenticação opcional: sem chave = plano público; chave falsa NÃO eleva.
+    // Só CF-Connecting-IP é confiável aqui (x-real-ip seria forjável fora da borda).
+    const clientIp = request.headers.get('CF-Connecting-IP') || 'sem-ip';
     const authHeader = request.headers.get('Authorization') || request.headers.get('x-api-key') || '';
     const cleanKey = authHeader.replace(/^Bearer\s+/i, '').trim();
-    const hasApiKey = Boolean(
-      cleanKey && (
-        cleanKey.startsWith('ncm_live_') || 
-        cleanKey.startsWith('ncm_pro_') || 
-        cleanKey.startsWith('ncm_master_') || 
-        cleanKey.startsWith('pnt_live_') ||
-        (env && (env.API_KEY === cleanKey || env.PRO_KEY === cleanKey))
-      ) && cleanKey.length >= 16
-    );
-    const isCommercial = hasApiKey;
-    const maxReqs = isCommercial ? 300 : 60;
-    const rl = checkRateLimit(clientIp, maxReqs, 60000);
+    const isCommercial = chaveReal(cleanKey, env);
+    const maxReqs = isCommercial ? LIMITE_COMERCIAL : LIMITE_PUBLICO;
+    meta.limite = maxReqs;
 
-    if (!rl.ok && path !== '/' && path !== '/health' && path !== '/demo') {
+    // 3.1 Cache de borda DE VERDADE (antes só lia caches.default, nunca gravava:
+    // nenhum HIT acontecia). HIT não consome token do limite — é a rota barata.
+    // A chave é canônica, então parâmetro lixo não fura o cache.
+    const canonica = request.method === 'GET' ? chaveCacheCanonica(url, path, wantsJson) : null;
+    if (canonica && typeof caches !== 'undefined' && caches.default) {
+      meta.cacheKey = new Request(new URL(canonica, url.origin).toString(), { method: 'GET' });
+      try {
+        const cached = await caches.default.match(meta.cacheKey);
+        if (cached) {
+          meta.cacheHit = true;
+          // timestamp/auditoria são por requisição: nunca vêm do cache
+          // compartilhado (auditoria carrega hash derivado do IP de quem pediu).
+          const tipo = cached.headers.get('Content-Type') || '';
+          if (tipo.includes('application/json')) {
+            const dados = await cached.clone().json().catch(() => null);
+            if (dados && typeof dados === 'object') {
+              dados.timestamp = new Date().toISOString();
+              if (canonica.startsWith('/api/ncm/') && dados.valido) {
+                dados.auditoria = NcmFiscalPro.gerarHashAuditoria(dados.codigoLimpo || '', clientIp);
+              }
+              const res = new Response(JSON.stringify(dados, null, 2), cached);
+              res.headers.set('X-Edge-Cache', 'HIT');
+              return res;
+            }
+          }
+          const res = new Response(cached.body, cached);
+          res.headers.set('X-Edge-Cache', 'HIT');
+          return res;
+        }
+      } catch (_) {}
+    }
+
+    // 3.2 Limite por IP ponderado pelo custo da rota, valendo para TODAS as
+    // rotas (antes /, /health e /demo eram isentos: flood livre no health e
+    // na landing HTML, que ainda por cima não tinham cache).
+    const rl = checkRateLimit(clientIp, maxReqs, 60000, custoRota(path));
+    meta.restante = rl.remaining;
+    meta.resetAt = rl.resetAt;
+    if (!rl.ok) {
       return new Response(JSON.stringify({
         ok: false,
         valido: false,
@@ -88,26 +215,12 @@ export default {
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
           ...CORS_HEADERS,
+          'Cache-Control': 'no-store',
           'Retry-After': String(Math.max(1, Math.ceil((rl.resetAt - Date.now()) / 1000))),
           'X-RateLimit-Limit': String(maxReqs),
           'X-RateLimit-Remaining': String(rl.remaining)
         }
       });
-    }
-
-    // 3.1 Verifica??o de Cache Anycast Nativo Cloudflare (Sub-2ms)
-    const hasEdgeCache = typeof caches !== 'undefined' && caches.default && request.method === 'GET';
-    const cacheKey = hasEdgeCache ? new Request(url.toString(), { method: 'GET' }) : null;
-    if (hasEdgeCache && !path.includes('/health') && !path.includes('/status') && path !== '/' && path !== '/demo') {
-      try {
-        const cached = await caches.default.match(cacheKey);
-        if (cached) {
-          const res = new Response(cached.body, cached);
-          res.headers.set('CF-Cache-Status', 'HIT');
-          res.headers.set('X-Edge-Cache', 'HIT (<2ms Anycast RAM)');
-          return res;
-        }
-      } catch (_) {}
     }
 
     // 4. Healthcheck e Status
@@ -118,7 +231,6 @@ export default {
         cluster: 'Cloudflare Edge Anycast (diffstore264.workers.dev)',
         version: env.API_VERSION || '1.0.0',
         status: 'online',
-        autenticado: hasApiKey,
         totalNcms: 15042,
         totalSecoes: 21,
         totalCapitulos: 96,
@@ -129,7 +241,11 @@ export default {
         timestamp: new Date().toISOString()
       }, null, 2), {
         status: 200,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=30, s-maxage=30',
+          ...CORS_HEADERS
+        }
       });
     }
 
@@ -154,12 +270,19 @@ export default {
           github: 'https://github.com/clepta2/ncmfiscal-pro'
         }, null, 2), {
           status: 200,
-          headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'public, max-age=3600, s-maxage=3600',
+            ...CORS_HEADERS
+          }
         });
       }
       return new Response(getHtmlDemo(), {
         status: 200,
-        headers: { 'Content-Type': 'text/html; charset=utf-8' }
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600, s-maxage=3600'
+        }
       });
     }
 
@@ -175,7 +298,7 @@ export default {
         status: 200,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=86400',
+          'Cache-Control': 'public, max-age=86400, s-maxage=86400',
           ...CORS_HEADERS
         }
       });
@@ -193,7 +316,7 @@ export default {
         status: 200,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=86400',
+          'Cache-Control': 'public, max-age=86400, s-maxage=86400',
           ...CORS_HEADERS
         }
       });
@@ -206,10 +329,23 @@ export default {
 
       if (!ncm && request.method === 'POST') {
         try {
-          const body = await request.json();
+          const body = await lerJsonLimitado(request);
           ncm = body.ncm || body.codigo || '';
           if (body.valor !== undefined) valor = parseFloat(body.valor);
-        } catch (_) {}
+        } catch (err) {
+          if (err.status === 413) {
+            return new Response(JSON.stringify({ ok: false, error: err.message }), {
+              status: 413,
+              headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+            });
+          }
+        }
+      }
+      if (valor > MAX_VALOR) {
+        return new Response(JSON.stringify({ ok: false, error: 'Valor acima do limite suportado.' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+        });
       }
 
       const resTrib = NcmFiscalPro.estimarTributos(ncm, valor);
@@ -219,6 +355,8 @@ export default {
         status: statusHttp,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': statusHttp === 200 && request.method === 'GET'
+            ? 'public, max-age=86400, s-maxage=86400' : 'no-store',
           ...CORS_HEADERS
         }
       });
@@ -226,9 +364,15 @@ export default {
 
     // 9. Busca Textual e por Prefixo (/api/ncm/busca ou /api/busca)
     if (path === '/api/ncm/busca' || path === '/api/busca') {
-      const q = url.searchParams.get('q') || url.searchParams.get('query') || url.searchParams.get('termo') || '';
-      const limit = url.searchParams.get('limit') || url.searchParams.get('limite') || 20;
-      const page = url.searchParams.get('page') || url.searchParams.get('pagina') || 1;
+      const q = (url.searchParams.get('q') || url.searchParams.get('query') || url.searchParams.get('termo') || '').trim();
+      if (q.length > MAX_Q) {
+        return new Response(JSON.stringify({ ok: false, error: 'Termo de busca acima de ' + MAX_Q + ' caracteres.' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS_HEADERS }
+        });
+      }
+      const limit = clampInt(url.searchParams.get('limit') || url.searchParams.get('limite'), 20, 1, 100);
+      const page = clampInt(url.searchParams.get('page') || url.searchParams.get('pagina'), 1, 1, 1000);
       const faturavel = url.searchParams.get('faturavel') === 'true' || url.searchParams.get('apenasFaturaveis') === 'true';
 
       const resBusca = NcmFiscalPro.buscar(q, { limite: limit, pagina: page, apenasFaturaveis: faturavel });
@@ -238,7 +382,7 @@ export default {
         status: statusHttp,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=3600',
+          'Cache-Control': statusHttp === 200 ? 'public, max-age=3600, s-maxage=3600' : 'no-store',
           ...CORS_HEADERS
         }
       });
@@ -255,7 +399,11 @@ export default {
         timestamp: new Date().toISOString()
       }, null, 2), {
         status: 200,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=86400, s-maxage=86400',
+          ...CORS_HEADERS
+        }
       });
     }
 
@@ -268,7 +416,7 @@ export default {
         });
       }
       try {
-        const body = await request.json();
+        const body = await lerJsonLimitado(request);
         const lista = Array.isArray(body.ncms) ? body.ncms : (Array.isArray(body) ? body : []);
         const maxItems = isCommercial ? 200 : 50;
         if (lista.length > maxItems) {
@@ -287,9 +435,9 @@ export default {
           headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
         });
       } catch (err) {
-        return new Response(JSON.stringify({ ok: false, error: 'JSON inválido: ' + err.message }), {
-          status: 400,
-          headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+        return new Response(JSON.stringify({ ok: false, error: err.status === 413 ? err.message : 'JSON inválido: ' + err.message }), {
+          status: err.status === 413 ? 413 : 400,
+          headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS_HEADERS }
         });
       }
     }
@@ -305,9 +453,16 @@ export default {
 
       if (!codigo && request.method === 'POST') {
         try {
-          const body = await request.json();
+          const body = await lerJsonLimitado(request);
           codigo = body.codigo || body.ncm || '';
-        } catch (_) {}
+        } catch (err) {
+          if (err.status === 413) {
+            return new Response(JSON.stringify({ ok: false, valido: false, error: err.message }), {
+              status: 413,
+              headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+            });
+          }
+        }
       }
 
       if (!codigo) {
@@ -331,7 +486,11 @@ export default {
         status: statusHttp,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': resConsulta.valido ? 'public, max-age=86400' : 'no-store',
+          // 404 também cacheia (60s): enumerar código inválido não vira
+          // computação nova a cada tentativa.
+          'Cache-Control': resConsulta.valido
+            ? 'public, max-age=86400, s-maxage=86400'
+            : (request.method === 'GET' ? 'public, max-age=60, s-maxage=60' : 'no-store'),
           'X-Audit-Hash': aud.hash,
           ...CORS_HEADERS
         }
@@ -354,8 +513,57 @@ export default {
       ]
     }, null, 2), {
       status: 404,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS_HEADERS }
     });
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const meta = {};
+    const res = await handleRequest(request, env, ctx, meta);
+
+    // Headers de limite em toda resposta (antes só no 429).
+    if (meta.limite) {
+      res.headers.set('X-RateLimit-Limit', String(meta.limite));
+      if (meta.restante !== undefined) res.headers.set('X-RateLimit-Remaining', String(meta.restante));
+      if (meta.resetAt) res.headers.set('X-RateLimit-Reset', String(Math.ceil(meta.resetAt / 1000)));
+    }
+    if (meta.cacheHit) res.headers.set('X-Edge-Cache', 'HIT');
+    else if (meta.cacheKey) res.headers.set('X-Edge-Cache', 'MISS');
+
+    // Grava no cache de borda o que é público e cacheável (GET 200, e o 404
+    // curto da consulta). O corpo gravado vai SEM timestamp/auditoria, que
+    // são regerados a cada HIT — nada derivado do IP de um visitante é
+    // servido para outro.
+    const cacheavel = meta.cacheKey && !meta.cacheHit &&
+      (res.status === 200 || res.status === 404) &&
+      (res.headers.get('Cache-Control') || '').includes('public');
+    if (cacheavel && typeof caches !== 'undefined' && caches.default) {
+      const gravar = (async () => {
+        try {
+          const tipo = res.headers.get('Content-Type') || '';
+          let corpo = await res.clone().text();
+          if (tipo.includes('application/json')) {
+            const dados = JSON.parse(corpo);
+            if (dados && typeof dados === 'object') {
+              delete dados.timestamp;
+              delete dados.auditoria;
+              corpo = JSON.stringify(dados, null, 2);
+            }
+          }
+          const headers = new Headers(res.headers);
+          headers.delete('X-Audit-Hash');
+          headers.delete('X-RateLimit-Limit');
+          headers.delete('X-RateLimit-Remaining');
+          headers.delete('X-RateLimit-Reset');
+          headers.delete('X-Edge-Cache');
+          await caches.default.put(meta.cacheKey, new Response(corpo, { status: res.status, headers }));
+        } catch (_) {}
+      })();
+      if (ctx && ctx.waitUntil) ctx.waitUntil(gravar);
+      else await gravar;
+    }
+    return res;
   }
 };
 
