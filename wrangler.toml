@@ -3,8 +3,25 @@ main = "worker.js"
 compatibility_date = "2026-10-01"
 workers_dev = true
 
+# Observability alinhada ao Worker vivo v8 (deployment
+# 4a1ae855-b733-4853-89b7-b260d071b960), conferido via API em 2026-12-15.
+# redact_query_string evita query string (que pode carregar chave) nos logs.
+# Detalhes e pendências: docs/wrangler-vivo-v8.md
 [observability]
 enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+persist = true
+invocation_logs = true
+
+[observability.traces]
+enabled = false
+head_sampling_rate = 1
+persist = true
 
 [vars]
 SERVICE_NAME = "NCM Fiscal Pro API"
