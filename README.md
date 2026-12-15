@@ -1,12 +1,12 @@
 # 📦 NCM Fiscal Pro
 
 > **Documentação Oficial da API & SDK de Classificação Fiscal, Árvore Mercosul e Tributação (Camex / Receita Federal).**  
-> 🔒 **Atenção:** Este repositório destina-se exclusivamente à visualização de documentação técnica e integração do cliente SDK. O serviço de API em nuvem é operado através do nosso **Site de APIs (em breve)**. O acesso aos endpoints na borda requer obrigatoriamente uma **Chave de API (`x-api-key`)** ativa.
+> 🔒 **Atenção:** Este repositório destina-se exclusivamente à visualização de documentação técnica e integração do cliente SDK. O serviço de API em nuvem é operado através do nosso **Site de APIs (em breve)**. Os endpoints na borda são **públicos, sem chave obrigatória**, com limite antiabuso por IP. Uma **Chave de API (`x-api-key`)** válida apenas eleva o limite.
 
 [![Status](https://img.shields.io/badge/Status-Cloudflare%20Edge%20API-success.svg)](#)
 [![CI/CD Tests](https://github.com/clepta2/ncmfiscal-pro/actions/workflows/test.yml/badge.svg)](https://github.com/clepta2/ncmfiscal-pro/actions)
 [![Padrão](https://img.shields.io/badge/Padrão-Receita%20Federal%20%7C%20Camex%20Mercosul-blue.svg)](#)
-[![Autenticação](https://img.shields.io/badge/Autenticação-x--api--key%20Obrigatória-orange.svg)](#)
+[![Autenticação](https://img.shields.io/badge/Autenticação-x--api--key%20Opcional-orange.svg)](#)
 [![Acervo](https://img.shields.io/badge/Acervo-15.042%20NCMs%20Oficiais-10b981.svg)](#)
 [![License: Proprietary](https://img.shields.io/badge/License-Proprietária%20%2F%20Portal%20de%20APIs-red.svg)](LICENSE)
 
@@ -14,9 +14,9 @@
 
 ## 🔒 Acesso à API e Chaves
 
-Para consumir esta API nos seus sistemas, ERPs, frentes de caixa (PDV) e plataformas de e-commerce, cadastre-se no nosso **Site de APIs** para obter sua chave de acesso (`x-api-key`).
+Para consumir esta API nos seus sistemas, ERPs, frentes de caixa (PDV) e plataformas de e-commerce, **nenhuma chave é obrigatória**: o plano público permite 60 tokens/min por IP (consulta/validação = 1, seções/capítulos = 2, busca = 5, lote = 10; respostas vindas do cache de borda não consomem token). Quem tiver chave do **Site de APIs** pode enviá-la para elevar o limite para 300 tokens/min e o lote para 200 códigos — chave com prefixo conhecido mas não cadastrada **não** eleva nada.
 
-Todas as requisições aos endpoints em nuvem devem incluir a chave no cabeçalho:
+Exemplo com chave (opcional) no cabeçalho:
 ```http
 GET /api/ncm/8517.13.00 HTTP/1.1
 Host: ncmfiscal-pro-api.diffstore264.workers.dev
@@ -74,11 +74,12 @@ console.log(resAgrupador.orientacaoFiscal.aviso); // "ATENÇÃO: A SEFAZ rejeita
 
 ---
 
-## 🌐 Endpoint Anycast Edge (Requer x-api-key)
+## 🌐 Endpoint Anycast Edge (chave opcional)
 
 * **Endpoint Cloudflare:** `GET https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/:codigo`
 * **Cluster:** Cloudflare Anycast (`diffstore264.workers.dev`)
-* **Autenticação:** Header `x-api-key` ou `Authorization: Bearer SUA_CHAVE`
+* **Autenticação:** opcional — header `x-api-key` ou `Authorization: Bearer SUA_CHAVE` só eleva o limite
+* **Antiabuso:** limite por IP ponderado pelo custo da rota (429 + `Retry-After`), cache de borda com chave canônica (parâmetro lixo não fura o cache), health cacheado por 30s, teto de corpo de POST (16 KB), de termo de busca (80 caracteres) e de lote (50 público / 200 com chave válida). O limite em memória vale por isolate da Cloudflare; para teto global, usar domínio próprio com regra de rate limiting/cache da Cloudflare na frente do Worker.
 * **Latência:** `<2ms`
 
 ### Exemplos via cURL:
