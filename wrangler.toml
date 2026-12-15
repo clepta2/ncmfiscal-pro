@@ -12,3 +12,8 @@ ENVIRONMENT = "production"
 GITHUB_REPO = "clepta2/ncmfiscal-pro"
 DOCS_URL = "https://github.com/clepta2/ncmfiscal-pro"
 API_VERSION = "1.0.0"
+
+# Antiabuso: uso público sem chave. Para elevar limite de quem tem chave,
+# cadastrar secret (NUNCA valor aqui nem em [vars]):
+#   wrangler secret put API_KEY
+#   wrangler secret put PRO_KEY
