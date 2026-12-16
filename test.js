@@ -1,6 +1,10 @@
 import { NcmFiscalPro } from './ncmfiscal-pro.js';
 
-console.log('🧪 Iniciando Bateria de Testes do NcmFiscalPro (15.042 NCMs)...');
+let __falhas = 0;
+const __assertOriginal = console.assert.bind(console);
+console.assert = (cond, ...args) => { if (!cond) { __falhas++; __assertOriginal(false, ...args); } };
+
+console.log('🧪 Iniciando Bateria de Testes do NcmFiscalPro (15.157 NCMs)...');
 
 // 1. Limpeza e Formatação
 const formatado = NcmFiscalPro.formatar('85171300');
@@ -118,4 +122,57 @@ const resMetodo = await worker.fetch(new Request('https://api.test/api/ncm/valid
 console.assert(resMetodo.status === 405, 'GET deve retornar 405');
 console.log('✅ Método incorreto rejeitado');
 
+
+
+// 15. Antiabuso: 405, chave falsa, binding e base vigente
+console.log('\n--- 15. Antiabuso (405 / chave falsa / binding / base) ---');
+for (const metodo of ['PUT', 'DELETE', 'PATCH']) {
+  const r = await worker.fetch(new Request('https://api.test/api/ncm/84713012', {
+    method: metodo, headers: { 'CF-Connecting-IP': '203.0.113.30' }
+  }), {}, {});
+  console.assert(r.status === 405, `${metodo} deve responder 405`);
+  console.assert((r.headers.get('allow') || '').includes('GET'), `${metodo} deve trazer Allow`);
+  console.assert((r.headers.get('cache-control') || '').includes('no-store'), `${metodo} deve ser no-store`);
+  console.assert(r.headers.get('x-ratelimit-limit') === '60', `${metodo} deve trazer X-RateLimit-Limit 60`);
+}
+console.log('✅ PUT/DELETE/PATCH respondem 405 com Allow, no-store e X-RateLimit');
+
+for (const chave of ['ncm_pro_falsa', 'master_falsa', 'ncm_live_falsa']) {
+  const r = await worker.fetch(new Request('https://api.test/api/ncm/84713012', {
+    headers: { 'CF-Connecting-IP': '203.0.113.31', 'x-api-key': chave }
+  }), {}, {});
+  console.assert(r.status === 200 && r.headers.get('x-ratelimit-limit') === '60',
+    `chave falsa ${chave} não deve elevar limite`);
+}
+const loteFalso = await worker.fetch(new Request('https://api.test/api/ncm/validar-lote', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.32', 'Authorization': 'Bearer master_falsa' },
+  body: JSON.stringify({ ncms: Array(51).fill('85171300') })
+}), {}, {});
+console.assert(loteFalso.status === 413, 'lote de 51 com chave falsa segue no teto gratuito (413)');
+console.log('✅ Chave falsa não eleva limite nem lote');
+
+let chamadasBinding = 0;
+const envBinding = { RATE_LIMITER: { limit: async () => { chamadasBinding++; return { success: true }; } } };
+const rBinding = await worker.fetch(new Request('https://api.test/api/ncm/84713012', {
+  headers: { 'CF-Connecting-IP': '203.0.113.33' }
+}), envBinding, {});
+console.assert(rBinding.status === 200 && rBinding.headers.get('x-ratelimit-scope') === 'colo',
+  'com binding, scope deve ser colo');
+console.assert(chamadasBinding >= 1, 'binding deve ser consultado');
+const envBloqueio = { RATE_LIMITER: { limit: async () => ({ success: false }) } };
+const rBloqueio = await worker.fetch(new Request('https://api.test/api/ncm/84713012', {
+  headers: { 'CF-Connecting-IP': '203.0.113.34' }
+}), envBloqueio, {});
+console.assert(rBloqueio.status === 429, 'binding bloqueando deve responder 429');
+console.log('✅ Binding RATE_LIMITER consultado (colo) e bloqueio vira 429');
+
+const rHealth = await worker.fetch(new Request('https://api.test/health', {
+  headers: { 'CF-Connecting-IP': '203.0.113.35' }
+}), {}, {});
+const bodyHealth = await rHealth.json();
+console.assert(bodyHealth.totalNcms === 15157, 'health deve declarar a base vigente de 15.157 NCMs');
+console.log('✅ Health declara base vigente:', bodyHealth.totalNcms, 'NCMs');
+
+if (__falhas > 0) { console.error(`❌ ${__falhas} asserção(ões) falharam`); process.exit(1); }
 console.log('🎉 Todos os testes passaram com sucesso!');

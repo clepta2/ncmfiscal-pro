@@ -1,7 +1,8 @@
 # 📦 NCM Fiscal Pro
 
 > **Documentação Oficial da API & SDK de Classificação Fiscal, Árvore Mercosul e Tributação (Camex / Receita Federal).**  
-> Leitura pública no Cloudflare Workers **sem chave obrigatória**, com proteção antiabuso (limite por IP, cache e `405` em escrita indevida). Sem rota ponte.
+> Leitura pública no Cloudflare Workers **sem chave obrigatória**, com proteção antiabuso (limite por IP, cache e `405` em escrita indevida).
+> Base vigente em 2026-12-15 (Resolução Gecex nº 948/2026): **15.157 NCMs**, 10.516 faturáveis.
 
 [![CI](https://github.com/clepta2/ncmfiscal-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/clepta2/ncmfiscal-pro/actions/workflows/ci.yml)
 [![JavaScript](https://img.shields.io/badge/JavaScript-ES%20Modules-yellow.svg)](#)
@@ -18,24 +19,20 @@ GET /api/ncm/8517.13.00 HTTP/1.1
 Host: ncmfiscal-pro-api.diffstore264.workers.dev
 ```
 
-Sem chave obrigatória na leitura. Limite antiabuso por IP, cache de borda, chave falsa não eleva limite e `PUT`/`DELETE` respondem `405`.
+Sem chave obrigatória na leitura: 60 tokens/minuto por IP (binding de rate limiting por colo + bucket local de fallback; busca e lote custam mais tokens), cache de borda, chave falsa não eleva limite e `PUT`/`DELETE`/`PATCH` respondem `405` com `Allow`. Toda resposta traz `X-RateLimit-Limit/Remaining/Reset/Scope`.
 
 ---
 
-## 🚀 Instalação (NPM)
+## 🚀 Uso local (SDK com base embutida)
 
-```bash
-npm install ncmfiscal-pro
-```
-
-*(Ou utilize o arquivo `ncmfiscal-pro.js` diretamente no Node.js, Bun, Deno ou no navegador).*
+Utilize o arquivo `ncmfiscal-pro.js` deste repositório diretamente no Node.js, Bun, Deno ou no navegador. Para consultar o serviço remoto, use o cliente HTTP em `sdk/ncmfiscal-pro-client.js` (veja `docs/sdk-client.md`), também sem chave.
 
 ---
 
 ## ⚡ Uso com o SDK Oficial
 
 ```javascript
-import { NcmFiscalPro } from 'ncmfiscal-pro';
+import { NcmFiscalPro } from './ncmfiscal-pro.js';
 
 // 1. Consulta Completa de NCM (Smartphones: 8517.13.00)
 const resSmart = NcmFiscalPro.consultar('8517.13.00');
@@ -74,21 +71,20 @@ console.log(resAgrupador.orientacaoFiscal.aviso); // "ATENÇÃO: A SEFAZ rejeita
 ## 🌐 Endpoint Cloudflare Workers (sem chave)
 
 * **Endpoint Cloudflare:** `GET https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/:codigo`
-* **Cluster:** Cloudflare Anycast (`diffstore264.workers.dev`)
 * **Acesso:** leitura pública sem chave, antiabuso por IP/cache
 
 ### Exemplos via cURL:
 ```bash
 # Consulta direta por código NCM
-curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/8517.13.00" \
+curl "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/8517.13.00"
 ```
 ```bash
 # Busca de produtos por texto livre
-curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/busca?q=smartphone&limit=5" \
+curl "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/busca?q=smartphone&limit=5"
 ```
 ```bash
 # Estimativa de tributos para Cupom Fiscal (Lei 12.741)
-curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/tributos?ncm=8517.13.00&valor=1000" \
+curl "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/tributos?ncm=8517.13.00&valor=1000"
 ```
 
 ### Exemplo de Resposta JSON Completa:
@@ -181,8 +177,8 @@ curl -X GET "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/tributos
 | **`GET`** | `/api/ncm/secoes` | Lista as 21 Seções Oficiais da Tabela Camex (I a XXI). |
 | **`GET`** | `/api/ncm/capitulos` | Listagem dos 96 capítulos do Mercosul (01 a 99) com contagem de subitens. |
 | **`GET`** | `/api/ncm/validar?ncm=...` | Validação rápida de NCM para formulários de cadastro de produto. |
-| **`POST`** | `/api/ncm/validar-lote` | Auditoria de catálogo em massa (envia array de até 200 NCMs). |
-| **`GET`** | `/health` | Telemetria e status operacional do cluster Cloudflare Edge. |
+| **`POST`** | `/api/ncm/validar-lote` | Auditoria de catálogo em massa (até 50 NCMs por requisição sem chave). |
+| **`GET`** | `/health` | Status, total de NCMs e fonte/data da base vigente. |
 
 ---
 

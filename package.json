@@ -2,7 +2,7 @@
   "name": "ncmfiscal-pro",
   "version": "1.0.0",
   "type": "module",
-  "description": "SDK e API Oficial de Consulta, Validação e Hierarquia de 15.042 NCMs (Nomenclatura Comum do Mercosul - Receita Federal e Camex) na borda Cloudflare Edge (<2ms) com proteção contra Rejeição 778 da SEFAZ.",
+  "description": "SDK e API de consulta, validação e hierarquia de 15.157 NCMs (Nomenclatura Comum do Mercosul) no Cloudflare Workers, sem chave obrigatória.",
   "main": "ncmfiscal-pro.js",
   "module": "ncmfiscal-pro.js",
   "types": "types/index.d.ts",
