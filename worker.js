@@ -669,6 +669,9 @@ export default {
       if (meta.resetAt) res.headers.set('X-RateLimit-Reset', String(Math.ceil(meta.resetAt / 1000)));
       res.headers.set('X-RateLimit-Scope', meta.scope || 'isolate-fallback');
     }
+    res.headers.set('X-Content-Type-Options', 'nosniff');
+    res.headers.set('Referrer-Policy', 'no-referrer');
+    if (res.status === 405 && !res.headers.has('Allow')) res.headers.set('Allow', 'GET, POST, OPTIONS');
     if (meta.cacheHit) res.headers.set('X-Edge-Cache', 'HIT');
     else if (meta.cacheKey) res.headers.set('X-Edge-Cache', 'MISS');
 
