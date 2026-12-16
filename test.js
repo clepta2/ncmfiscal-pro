@@ -171,8 +171,13 @@ const rHealth = await worker.fetch(new Request('https://api.test/health', {
   headers: { 'CF-Connecting-IP': '203.0.113.35' }
 }), {}, {});
 const bodyHealth = await rHealth.json();
-console.assert(bodyHealth.totalNcms === 15157, 'health deve declarar a base vigente de 15.157 NCMs');
-console.log('✅ Health declara base vigente:', bodyHealth.totalNcms, 'NCMs');
+console.assert(rHealth.status === 200 && bodyHealth.ok === true, 'health deve responder ok');
+const rRaiz = await worker.fetch(new Request('https://api.test/?format=json', {
+  headers: { 'CF-Connecting-IP': '203.0.113.36' }
+}), {}, {});
+const bodyRaiz = await rRaiz.json();
+console.assert(bodyRaiz.totalNcms === 15157, 'raiz JSON deve declarar a base vigente de 15.157 NCMs');
+console.log('✅ Raiz JSON declara base vigente:', bodyRaiz.totalNcms, 'NCMs');
 
 if (__falhas > 0) { console.error(`❌ ${__falhas} asserção(ões) falharam`); process.exit(1); }
 console.log('🎉 Todos os testes passaram com sucesso!');

@@ -178,7 +178,8 @@ curl "https://ncmfiscal-pro-api.diffstore264.workers.dev/api/ncm/tributos?ncm=85
 | **`GET`** | `/api/ncm/capitulos` | Listagem dos 96 capítulos do Mercosul (01 a 99) com contagem de subitens. |
 | **`GET`** | `/api/ncm/validar?ncm=...` | Validação rápida de NCM para formulários de cadastro de produto. |
 | **`POST`** | `/api/ncm/validar-lote` | Auditoria de catálogo em massa (até 50 NCMs por requisição sem chave). |
-| **`GET`** | `/health` | Status, total de NCMs e fonte/data da base vigente. |
+| **`GET`** | `/health` | Status operacional (resposta mínima). |
+| **`GET`** | `/?format=json` | Total de NCMs e fonte/data da base vigente. |
 
 ---
 

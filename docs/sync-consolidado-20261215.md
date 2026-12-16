@@ -44,7 +44,7 @@ neste lote, sem merge automático, nenhum segredo neste documento.
 
 - Merge deste PR e fechar os PRs substituídos (não fechados aqui).
 - Antes de merge/deploy: confirmar Workers Builds (merge publica?)
-  e validar na rota real após publicar (health 15.157, consulta,
+  e validar na rota real após publicar (raiz JSON 15.157, consulta,
   lote 51 = 413, `PUT` 405).
 - `data/ncm-compact.json` e `data/ncm-database.json` do repo não
   são usados pelo Worker e seguem na base antiga; atualizar ou
