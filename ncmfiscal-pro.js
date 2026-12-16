@@ -1,6 +1,6 @@
 /**
  * NcmFiscalPro — SDK Oficial (Universal ESM / CommonJS / Cloudflare Workers)
- * Consulta, Validação e Hierarquia de 15.042 NCMs oficiais da Receita Federal & Camex.
+ * Consulta, Validação e Hierarquia de 15.157 NCMs oficiais da Receita Federal & Camex.
  * Inclui as 21 Seções Oficiais Mercosul, Mapeamento de CESTs e Alíquotas Médias (IBPT / Lei 12.741).
  * 
  * @license MIT
@@ -135,7 +135,7 @@ function normalizar(str) {
 }
 
 /**
- * Busca binária ultra-veloz em O(log n) sobre os 15.042 registros já ordenados
+ * Busca binária ultra-veloz em O(log n) sobre os 15.157 registros já ordenados
  */
 function buscaBinariaItem(codigoLimpo) {
   let low = 0;
@@ -405,7 +405,7 @@ export class NcmFiscalPro {
   }
 
   /**
-   * Busca textual e por prefixo numérico no acervo de 15.042 NCMs
+   * Busca textual e por prefixo numérico no acervo de 15.157 NCMs
    * @param {string} termo 
    * @param {Object} [opcoes]
    * @param {number} [opcoes.limite=20]

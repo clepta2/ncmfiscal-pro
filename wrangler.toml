@@ -3,8 +3,34 @@ main = "worker.js"
 compatibility_date = "2026-10-01"
 workers_dev = true
 
+# Alinhado ao Worker vivo (deployment
+# f523633c-d62e-40d5-82f6-56c2fb6d5084), conferido via API em 2026-12-15.
+# Bindings vivos: 5 vars plain_text + RATE_LIMITER (ratelimit, namespace
+# 1001, 60/60s). Sem o binding, publicar do repo perde o teto por colo.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 60
+  period = 60
+# redact_query_string evita query string (que pode carregar chave) nos logs.
+# Detalhes e pendências: docs/wrangler-vivo-v8.md
 [observability]
 enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+persist = true
+invocation_logs = true
+
+[observability.traces]
+enabled = false
+head_sampling_rate = 1
+persist = true
 
 [vars]
 SERVICE_NAME = "NCM Fiscal Pro API"
